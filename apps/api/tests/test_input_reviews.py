@@ -1,6 +1,7 @@
 from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -19,6 +20,10 @@ from app.review_repository import estimate_cost, execution_response
 from app.review_schemas import ReviewInput
 from planning_ai.review import InputFeedback, append_confirmed_context
 from conftest import example_feedback
+from review_cases import (
+    AFTER_CLARIFICATION, AFTER_FEEDBACK, BEFORE_CLARIFICATION, BEFORE_FEEDBACK,
+    REPRESENTATIVE_REVIEWS,
+)
 
 
 def key():
@@ -210,6 +215,60 @@ def test_semantic_scores_and_user_preferences_are_separate():
     feedback["assessment"]["expertise"] = {"value": None, "reason": "정보 부족", "missingInformation": "분야"}
     assert InputFeedback.model_validate(feedback)
     assert recommend_model(snapshot, feedback)["uncertainty"]
+
+
+@pytest.fixture
+def representative_review_provider(api, monkeypatch):
+    # Supply a rubric response while exercising the actual API and recommendation policy.
+    provider = Mock()
+    monkeypatch.setattr(routes, "get_review_provider", lambda _: provider)
+    return provider
+
+
+@pytest.mark.parametrize("case", REPRESENTATIVE_REVIEWS)
+def test_representative_review_preserves_feedback_and_recommends_model(api, representative_review_provider, case):
+    client, base, _, _ = api
+    snapshot, feedback, expected_profile = REPRESENTATIVE_REVIEWS[case]
+    representative_review_provider.review.return_value = feedback
+
+    response, _ = create_review(client, base, input=snapshot)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["run"]["status"] == "succeeded", body
+    representative_review_provider.review.assert_called_once_with(snapshot, None)
+    review = body["review"]
+    assert review["input"] == snapshot
+    assert review["feedback"] == feedback
+    recommendation = review["recommendation"]
+    assert recommendation["profile"] == expected_profile
+    assert recommendation["model"] in recommendation["allowedModels"]
+    assert recommendation["uncertainty"] is None
+
+
+def test_clarified_input_uses_previous_feedback_and_resolves_uncertainty(api, representative_review_provider):
+    client, base, _, _ = api
+    provider = representative_review_provider
+    provider.review.side_effect = [BEFORE_FEEDBACK, AFTER_FEEDBACK]
+
+    first_response, _ = create_review(client, base, input=BEFORE_CLARIFICATION)
+    assert first_response.status_code == 200, first_response.text
+    first = first_response.json()["review"]
+    assert first["feedback"] == BEFORE_FEEDBACK
+    assert first["recommendation"]["profile"] == "efficient"
+    assert first["recommendation"]["uncertainty"]
+
+    second_response, _ = create_review(client, base, input=AFTER_CLARIFICATION, parentReviewId=first["id"])
+    assert second_response.status_code == 200, second_response.text
+    second = second_response.json()["review"]
+    provider.review.assert_called_with(AFTER_CLARIFICATION, BEFORE_FEEDBACK)
+    assert second["parentReviewId"] == first["id"]
+    assert second["input"] == AFTER_CLARIFICATION
+    assert second["inputHash"] != first["inputHash"]
+    assert second["feedback"] == AFTER_FEEDBACK
+    assert second["recommendation"]["profile"] == "efficient"
+    assert second["recommendation"]["uncertainty"] is None
+    assert client.get(f"{base}/planning-reviews/{first['id']}").json()["review"] == first
 
 
 def test_usage_and_cost_are_never_fabricated(monkeypatch):
