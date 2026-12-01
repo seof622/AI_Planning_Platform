@@ -7,6 +7,14 @@ import pytest
 import app.review_routes as review_routes
 
 
+@pytest.fixture(autouse=True)
+def use_offline_model_catalog(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_ALLOWED_MODELS", raising=False)
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("PLANNING_REVIEW_MODEL", raising=False)
+
+
 def example_feedback():
     return {
         "goal": "입력에 맞는 실행 계획을 만듭니다.", "clearPoints": ["계획 주제"],

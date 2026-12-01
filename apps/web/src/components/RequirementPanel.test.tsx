@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequirementPanel } from "./RequirementPanel";
@@ -141,19 +141,53 @@ describe("RequirementPanel", () => {
       />,
     );
 
-    await user.selectOptions(screen.getByLabelText("AI 모델"), "gpt-5.6-luna");
-
+    await user.click(screen.getByRole("button", { name: "AI 모델" }));
+    expect(screen.getByRole("menuitemradio", { name: "GPT-5.6 Sol" })).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitemradio", { name: "GPT-5.6 Luna · 추천" }));
     expect(setSelectedModel).toHaveBeenCalledWith("gpt-5.6-luna");
-    expect(
-      screen.getByRole("option", { name: "GPT-5.6 Luna · 추천" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: "GPT-5.6 Sol" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("menu", { name: "AI 모델" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("추천 모델")).toHaveTextContent(
       "여러 작업의 의존 관계를 반영했습니다.",
     );
     expect(screen.getByText("빠르고 경제적인 초안 모델")).toBeInTheDocument();
     expect(screen.getByText("빠른 초안")).toBeInTheDocument();
+  });
+
+  it("shows ten models until expanded and keeps an older selection on collapse", async () => {
+    const user = userEvent.setup();
+    const setSelectedModel = vi.fn();
+    const models = Array.from({ length: 12 }, (_, index) => ({
+      ...baseProps.models[0]!,
+      id: `model-${index + 1}`,
+      label: `Model ${index + 1}`,
+    }));
+    const { rerender } = render(<RequirementPanel {...baseProps} models={models}
+      selectedModel="model-1" setSelectedModel={setSelectedModel} />);
+    const trigger = screen.getByRole("button", { name: "AI 모델" });
+    expect(screen.queryByText("이전 모델 2개 더 보기")).not.toBeInTheDocument();
+    await user.click(trigger);
+    const menu = screen.getByRole("menu", { name: "AI 모델" });
+    expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(10);
+    const showOlder = within(menu).getByRole("menuitem", { name: "이전 모델 2개 더 보기" });
+
+    await user.keyboard("{End}");
+    expect(showOlder).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(12);
+    expect(within(menu).getByRole("menuitemradio", { name: "Model 11" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(setSelectedModel).toHaveBeenCalledWith("model-12");
+    expect(trigger).toHaveFocus();
+    rerender(<RequirementPanel {...baseProps} models={models} selectedModel="model-12"
+      setSelectedModel={setSelectedModel} />);
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitem", { name: "이전 모델 접기" }));
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(10);
+    expect(trigger).toHaveTextContent("Model 12");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "AI 모델" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(setSelectedModel).toHaveBeenCalledTimes(1);
   });
 });

@@ -7,6 +7,7 @@ import { usePlanningStore } from "../store/planningStore";
 import { getQualityEvaluations, submitQualityEvaluation } from "../lib/planningClient";
 import { criterionLabels, planTypeLabels } from "../lib/planningInput";
 import { WorkspaceIcon } from "./WorkspaceIcon";
+import { PlanningModelSelect } from "./PlanningModelSelect";
 
 const axes: Record<ReviewAxis, string> = { clarity: "입력 명확성", expertise: "전문지식 요구도", reasoning: "추론·계획 복잡도", scope: "작업 규모" };
 const preferenceLabels: Record<ReviewPreference, string> = { balanced: "균형", cost: "생성 비용", quality: "결과 품질", speed: "AI 응답 속도" };
@@ -244,11 +245,13 @@ export function PlanningReviewDialog({ onConfirm }: { onConfirm: () => Promise<v
             {review.feedback.assumptions.length ? <section className="review-assumptions"><h3>계획에 적용할 가정</h3>
               <ul>{review.feedback.assumptions.map((point, i) => <li key={i}>{point}</li>)}</ul>
             </section> : null}
-            <label>계획 생성 모델<select aria-label="계획 생성 모델" value={planning.selectedModel}
-              disabled={busy || planning.modelStatus !== "ready"} onChange={(event) => void state.selectModel(event.target.value)}>
-              {!planning.models.length ? <option value="">사용 가능한 모델 없음</option> : null}
-              {planning.models.map((model) => <option key={model.id} value={model.id}>{model.label}{review.recommendation?.model === model.id ? " · 추천" : ""}</option>)}
-            </select></label>
+            <div className="form-field">
+              <label htmlFor="confirmed-planning-model">계획 생성 모델</label>
+              <PlanningModelSelect id="confirmed-planning-model" models={planning.models}
+                selectedModel={planning.selectedModel} recommendedModel={review.recommendation?.model}
+                disabled={busy || planning.modelStatus !== "ready"} loading={planning.modelStatus === "loading"}
+                onChange={(model) => void state.selectModel(model)} />
+            </div>
             {recommended ? <button className="button" type="button" disabled={busy} onClick={() => void state.selectModel(recommended.id)}>추천 모델 선택</button> : null}
             {!modelValid ? <><p role="alert">사용 가능한 생성 모델을 선택해 주세요.</p>
               <button className="button" type="button" disabled={busy} onClick={() => void planning.loadModels()}>모델 다시 불러오기</button></> : null}

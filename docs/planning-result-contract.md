@@ -144,9 +144,10 @@ Recommended endpoints:
   `{ defaultModel, models: [{ id, label }] }`.
 - `PlanningRequest.options.model` may contain one model ID returned by that
   catalog.
-- Omitting `options.model` uses the server-side `OPENAI_MODEL` default.
-- The API rejects a model outside `OPENAI_ALLOWED_MODELS` with HTTP 422 before
-  making an OpenAI request.
+- Omitting `options.model` uses the effective `defaultModel` in the catalog.
+- The catalog uses models discoverable with the API key by default.
+  `OPENAI_ALLOWED_MODELS` can pin the catalog. The API rejects a model outside
+  the current catalog with HTTP 422 before making a generation request.
 - `PlanningResult.metadata.model` records the model actually used. Persisted
   planning results also copy this value into `planning_results.model`.
 - Model credentials, account limits, and API keys are never part of the model

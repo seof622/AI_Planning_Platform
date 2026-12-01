@@ -127,13 +127,13 @@ export interface PlanningRequest {
 }
 
 export interface AIModelOption {
-  cost: "low" | "medium" | "high";
+  cost: "low" | "medium" | "high" | "unknown";
   description: string;
   id: string;
   label: string;
-  quality: "standard" | "high" | "highest";
+  quality: "standard" | "high" | "highest" | "unknown";
   recommendedFor: string;
-  speed: "fast" | "balanced" | "deliberate";
+  speed: "fast" | "balanced" | "deliberate" | "unknown";
 }
 
 export interface AIModelCatalog {

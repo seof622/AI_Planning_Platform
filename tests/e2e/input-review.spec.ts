@@ -1,8 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mockPlanningResult, mockPlanningReview, type PlanningResult, type ProjectPlanningBrief } from "@ai-planning-platform/shared";
 import { createReviewFixture } from "./reviewHelpers";
 
-async function setup(page: Page, options: { failReview?: boolean } = {}) {
+async function setup(page: Page, options: { failReview?: boolean; extraModels?: boolean } = {}) {
   const project = { ...mockPlanningResult.project!, id: mockPlanningReview.projectId, title: "입력 검토 테스트" };
   let draft: ProjectPlanningBrief = { requirement: "", selectedModel: "gpt-5-mini",
     brief: { context: [], actionItems: [], planType: "project", successCriterion: "clarity" } };
@@ -21,7 +21,12 @@ async function setup(page: Page, options: { failReview?: boolean } = {}) {
     }
     if (await fixture.route(route)) return;
     if (path === "/planning/models") {
+      const recentModels = options.extraModels ? Array.from({ length: 10 }, (_, index) => ({
+        id: `recent-model-${index + 1}`, label: `Recent model ${index + 1}`, cost: "unknown", quality: "unknown",
+        speed: "unknown", description: "새 생성 모델", recommendedFor: "평가 전",
+      })) : [];
       await route.fulfill({ json: { defaultModel: "gpt-5-mini", models: [
+        ...recentModels,
         { id: "gpt-5-mini", label: "Mini", cost: "low", quality: "standard", speed: "fast", description: "경제적인 생성", recommendedFor: "간단한 계획" },
         { id: "gpt-5.6-sol", label: "Sol", cost: "high", quality: "highest", speed: "deliberate", description: "깊이 있는 생성", recommendedFor: "복잡한 계획" },
       ] } }); return;
@@ -56,8 +61,49 @@ async function setup(page: Page, options: { failReview?: boolean } = {}) {
   return { fixture, control };
 }
 
+async function expectModelMenuInsideViewport(page: Page, menu: Locator) {
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  const box = (await menu.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+}
+
+test("model menu opens above the input footer and scrolls within its own list", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await setup(page, { extraModels: true });
+  await page.goto("/");
+
+  const trigger = page.getByRole("button", { name: "AI 모델", exact: true });
+  await expect(trigger).toBeEnabled();
+  await trigger.scrollIntoViewIfNeeded();
+  const footer = page.locator(".requirement-form__footer");
+  const footerBefore = await footer.boundingBox();
+  const triggerBefore = (await trigger.boundingBox())!;
+  await trigger.click();
+
+  const menu = page.getByRole("menu", { name: "AI 모델" });
+  await expectModelMenuInsideViewport(page, menu);
+  const menuBox = (await menu.boundingBox())!;
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(triggerBefore.y);
+  expect(await footer.boundingBox()).toEqual(footerBefore);
+
+  await page.keyboard.press("End");
+  await expect(menu.getByRole("menuitem", { name: "이전 모델 2개 더 보기" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu.getByRole("menuitemradio")).toHaveCount(12);
+  await page.keyboard.press("Home");
+  await menu.hover();
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => menu.evaluate((item) => item.scrollTop)).toBeGreaterThan(0);
+  expect(await trigger.boundingBox()).toEqual(triggerBefore);
+  await expectModelMenuInsideViewport(page, menu);
+});
+
 test("topic review, clarification, model choice, final approval and quality history", async ({ page }, testInfo) => {
-  const { control, fixture } = await setup(page);
+  const { control, fixture } = await setup(page, { extraModels: true });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
@@ -98,7 +144,12 @@ test("topic review, clarification, model choice, final approval and quality hist
   await expect(dialog.getByRole("heading", { name: "추천 모델 Mini", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "최종 내용 확인", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "확인하고 계획 생성", exact: true })).toBeDisabled();
-  await dialog.getByLabel("계획 생성 모델", { exact: true }).selectOption("gpt-5.6-sol");
+  await dialog.getByRole("button", { name: "계획 생성 모델", exact: true }).click();
+  const modelMenu = dialog.getByRole("menu", { name: "계획 생성 모델" });
+  await expect(modelMenu.getByRole("menuitemradio")).toHaveCount(10);
+  await modelMenu.getByRole("menuitem", { name: "이전 모델 2개 더 보기" }).click();
+  await expect(modelMenu.getByRole("menuitemradio")).toHaveCount(12);
+  await modelMenu.getByRole("menuitemradio", { name: /^Sol(?: · 추천)?$/ }).click();
   await dialog.getByRole("checkbox", { name: "최종 입력과 위 진행 가정을 확인했습니다.", exact: true }).check();
   await testInfo.attach("review-confirmation-desktop", { body: await page.screenshot({ path: "build/local-runtime/review-confirmation-desktop.png" }), contentType: "image/png" });
   await dialog.getByRole("button", { name: "확인하고 계획 생성", exact: true }).click();
@@ -150,7 +201,7 @@ test("review connection failure keeps input and uses explicit execution recovery
 
 test("mobile review fits the viewport and records a model choice without generating", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const { control, fixture } = await setup(page);
+  const { control, fixture } = await setup(page, { extraModels: true });
   await page.goto("/");
   await page.getByLabel("계획 요구사항", { exact: true }).fill("직원 교육 준비");
   await page.getByRole("button", { name: "AI 입력 검토", exact: true }).click();
@@ -160,14 +211,20 @@ test("mobile review fits the viewport and records a model choice without generat
   await expect(dialog.getByRole("button", { name: "현재 정보로 진행", exact: true })).toBeInViewport();
   await testInfo.attach("input-feedback-mobile", { body: await page.screenshot({ path: "build/local-runtime/input-feedback-mobile.png" }), contentType: "image/png" });
   await dialog.getByRole("button", { name: "현재 정보로 진행", exact: true }).click();
-  await dialog.getByLabel("계획 생성 모델", { exact: true }).selectOption("gpt-5.6-sol");
+  await page.setViewportSize({ width: 390, height: 620 });
+  await dialog.getByRole("button", { name: "계획 생성 모델", exact: true }).click();
+  const menu = dialog.getByRole("menu", { name: "계획 생성 모델" });
+  await expectModelMenuInsideViewport(page, menu);
+  await menu.getByRole("menuitem", { name: "이전 모델 2개 더 보기" }).click();
+  await expectModelMenuInsideViewport(page, menu);
+  await menu.getByRole("menuitemradio", { name: /^Sol(?: · 추천)?$/ }).click();
   await expect.poll(() => fixture.decisions.length).toBe(1);
   expect(fixture.decisions[0]!.kind).toBe("selection");
   expect(control.generations).toBe(0);
   const box = (await dialog.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
-  expect(box.y + box.height).toBeLessThanOrEqual(844);
+  expect(box.y + box.height).toBeLessThanOrEqual(620);
   await expect(dialog.getByRole("button", { name: "확인하고 계획 생성", exact: true })).toBeInViewport();
   await testInfo.attach("review-confirmation-mobile", { body: await page.screenshot({ path: "build/local-runtime/review-confirmation-mobile.png" }), contentType: "image/png" });
   await page.keyboard.press("Escape");

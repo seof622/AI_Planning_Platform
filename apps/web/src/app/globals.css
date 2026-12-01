@@ -313,6 +313,35 @@ summary { cursor: pointer; }
 .generation-guidance:has(> .sr-only:only-child) { position: absolute; }
 .requirement-form textarea { min-height: 100px; }
 .requirement-form .form-field__compact-textarea { min-height: 72px; }
+.planning-model-select { display: grid; min-width: 0; gap: 4px; }
+.planning-model-select__trigger {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  min-width: 0; min-height: 38px; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface); color: var(--text); text-align: left; font: inherit;
+}
+.planning-model-select__trigger::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin: -3px 1px 0 0;
+  border-right: 1.5px solid var(--text-muted); border-bottom: 1.5px solid var(--text-muted); transform: rotate(45deg);
+}
+.planning-model-select__trigger[aria-expanded="true"] { border-color: var(--accent); }
+.planning-model-select__trigger[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(225deg); }
+.planning-model-select__trigger:disabled { background: var(--surface-muted); color: var(--text-muted); }
+.planning-model-select__menu {
+  position: fixed; inset: auto; z-index: 60; margin: 0; box-sizing: border-box;
+  display: grid; align-content: start; gap: 2px; overflow-y: auto; scrollbar-gutter: stable;
+  overscroll-behavior-y: contain; padding: 4px; border: 1px solid var(--border-strong); border-radius: 8px;
+  background: var(--surface); box-shadow: 0 6px 18px rgba(29,52,39,0.12);
+}
+.planning-model-select__menu[popover]:not(:popover-open) { display: none; }
+.planning-model-select__menu button {
+  min-height: 34px; padding: 5px 8px; border: 0; border-radius: 5px;
+  background: var(--surface); color: var(--text); text-align: left; font: inherit;
+}
+.planning-model-select__menu button:hover, .planning-model-select__menu button[aria-checked="true"] { background: var(--accent-soft); }
+.planning-model-select__menu button:focus-visible { outline-offset: -2px; }
+.planning-model-select__menu .planning-model-select__more {
+  border-top: 1px solid var(--border); border-radius: 0 0 5px 5px; color: var(--accent-strong); font-weight: 600;
+}
 .model-details { font-size: 12px; }
 .model-details > summary { color: var(--text-muted); font-size: 11px; padding: 3px 0; }
 .model-details[open] > summary { margin-bottom: 9px; color: var(--accent); }

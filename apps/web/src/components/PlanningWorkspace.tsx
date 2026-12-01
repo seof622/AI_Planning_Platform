@@ -194,6 +194,8 @@ export function PlanningWorkspace() {
       await loadModels();
       await loadProjects();
     })();
+    const modelRefresh = window.setInterval(() => void loadModels(), 5 * 60 * 1000);
+    return () => window.clearInterval(modelRefresh);
   }, [loadModels, loadProjects]);
 
   useEffect(() => {

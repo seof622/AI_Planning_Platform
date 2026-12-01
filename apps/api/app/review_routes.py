@@ -77,7 +77,9 @@ def create_review(project_id: str, payload: ReviewCreate, session: Session = Dep
     if payload.parentReviewId:
         parent = require_review(session, project_id, payload.parentReviewId)
         previous = deepcopy(parent.feedback)
-    model = os.getenv("PLANNING_REVIEW_MODEL", get_default_openai_model()).strip()
+    model = os.getenv("PLANNING_REVIEW_MODEL", "").strip() or get_default_openai_model()
+    if not model:
+        raise HTTPException(503, "현재 사용할 수 있는 검토 모델이 없습니다.")
     validate_model(model)
     mark_draft_change(project, snapshot["requirement"], snapshot["brief"], project.selected_model)
     review = PlanningReviewModel(

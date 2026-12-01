@@ -524,7 +524,7 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
       set({
         models: catalog.models,
         modelStatus: "ready",
-        selectedModel: catalog.defaultModel,
+        selectedModel: get().selectedModel || catalog.defaultModel,
       });
     } catch (error) {
       set({
@@ -532,9 +532,7 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
           error instanceof Error
             ? error.message
             : "AI 모델 목록을 불러오지 못했습니다.",
-        models: [],
-        modelStatus: "error",
-        selectedModel: "",
+        modelStatus: get().models.length ? "ready" : "error",
       });
     }
   },
@@ -792,12 +790,8 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
       const resultModel = result?.metadata.model;
       const persistedModel = persistedBrief?.selectedModel;
       const position = restoreWorkspacePosition(projectId, result, resultId ?? null);
-      const restorableModel =
-        persistedModel && get().models.some((model) => model.id === persistedModel)
-          ? persistedModel
-          : resultModel && get().models.some((model) => model.id === resultModel)
-            ? resultModel
-            : get().selectedModel;
+      const availableResultModel = get().models.find((model) => model.id === resultModel);
+      const restorableModel = persistedModel ?? availableResultModel?.id ?? get().selectedModel;
       set({
         planningBrief: toDraft(persistedBrief),
         workspaceRestore: { revision: get().canvasRevision + 1, position },

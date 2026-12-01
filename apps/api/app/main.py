@@ -81,6 +81,8 @@ def get_planning_workflow(model: str) -> PlanningWorkflow:
 def generate_result(request: PlanningRequest, *, model_override: str | None = None) -> dict:
     requested_model = request.options.model if request.options else None
     model = model_override if model_override is not None else requested_model or get_default_openai_model()
+    if model_override is None and not model:
+        raise HTTPException(status_code=503, detail="No planning model is available.")
     if model not in get_allowed_openai_models():
         raise HTTPException(
             status_code=422,
@@ -119,14 +121,17 @@ def planning_generate(request: PlanningRequest, model: str | None = None) -> dic
     requested_model = request.options.model if request.options else None
     if model is not None and requested_model is not None:
         raise HTTPException(status_code=422, detail="Specify the planning model in either the query or the request body.")
+    selected_model = model if model is not None else requested_model or get_default_openai_model()
+    if model is None and not selected_model:
+        raise HTTPException(status_code=503, detail="No planning model is available.")
 
     started = perf_counter()
     with capture_usage() as telemetry:
-        result = generate_result(request, model_override=model)
+        result = generate_result(request, model_override=selected_model)
     elapsed_ms = round((perf_counter() - started) * 1000)
     metadata = result.setdefault("metadata", {})
     usage = telemetry.get("usage")
-    estimated_cost, rate_version = estimate_cost(model or requested_model or get_default_openai_model(), usage)
+    estimated_cost, rate_version = estimate_cost(selected_model, usage)
     metadata["executionOrigin"] = "evaluation-direct"
     metadata["evaluationTelemetry"] = {
         "elapsedMs": elapsed_ms,
@@ -196,7 +201,7 @@ def projects_save_planning_brief(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found.")
     selected_model = payload.selectedModel
-    if selected_model and selected_model not in get_allowed_openai_models():
+    if selected_model and selected_model != project.selected_model and selected_model not in get_allowed_openai_models():
         raise HTTPException(
             status_code=422,
             detail=f"Unsupported planning model: {selected_model}.",

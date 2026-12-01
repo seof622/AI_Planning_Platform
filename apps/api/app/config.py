@@ -2,6 +2,8 @@ from functools import lru_cache
 import os
 from pathlib import Path
 
+from .model_discovery import ModelDiscoveryCache
+
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 SHARED_MOCK_FIXTURE_PATH = (
@@ -9,7 +11,7 @@ SHARED_MOCK_FIXTURE_PATH = (
 )
 
 DEFAULT_OPENAI_MODEL = "gpt-5-mini"
-DEFAULT_ALLOWED_OPENAI_MODELS = (
+FALLBACK_OPENAI_MODELS = (
     "gpt-5-mini",
     "gpt-5.6-luna",
     "gpt-5.6-terra",
@@ -22,12 +24,13 @@ OPENAI_MODEL_LABELS = {
     "gpt-5.6-sol": "GPT-5.6 Sol",
 }
 DEFAULT_MODEL_GUIDANCE = {
-    "description": "범용 계획 생성에 사용할 수 있는 모델입니다.",
-    "quality": "high",
-    "speed": "balanced",
-    "cost": "medium",
-    "recommendedFor": "일반적인 계획 초안과 구조화 작업",
+    "description": "계획 생성에 선택할 수 있는 모델입니다. 이 앱의 비교 평가 결과는 아직 없습니다.",
+    "quality": "unknown",
+    "speed": "unknown",
+    "cost": "unknown",
+    "recommendedFor": "평가 전",
 }
+model_discovery = ModelDiscoveryCache()
 OPENAI_MODEL_GUIDANCE = {
     "gpt-5-mini": {
         "description": "간단한 요구사항에 경제적인 계획 초안을 생성합니다.",
@@ -77,40 +80,59 @@ def get_cors_origins() -> list[str]:
     ]
 
 
-@lru_cache
-def get_allowed_openai_models() -> tuple[str, ...]:
+def get_configured_openai_models() -> tuple[str, ...] | None:
     configured_models = os.getenv("OPENAI_ALLOWED_MODELS")
-    values = (
-        configured_models.split(",")
-        if configured_models
-        else DEFAULT_ALLOWED_OPENAI_MODELS
-    )
-    models = tuple(dict.fromkeys(value.strip() for value in values if value.strip()))
+    if not configured_models:
+        return None
+    values = (value.strip() for value in configured_models.split(","))
+    models = tuple(dict.fromkeys(value for value in values if value))
     if not models:
         raise RuntimeError("OPENAI_ALLOWED_MODELS must contain at least one model.")
     return models
 
 
-@lru_cache
-def get_default_openai_model() -> str:
+def get_allowed_openai_models() -> tuple[str, ...]:
+    configured = get_configured_openai_models()
+    if configured is not None:
+        return configured
+    api_key = os.getenv("OPENAI_API_KEY")
+    discovered = model_discovery.get(api_key) if api_key else None
+    return FALLBACK_OPENAI_MODELS if discovered is None else discovered
+
+
+def get_default_openai_model(models: tuple[str, ...] | None = None) -> str:
+    allowed = get_allowed_openai_models() if models is None else models
     model = os.getenv("OPENAI_MODEL", DEFAULT_OPENAI_MODEL).strip()
-    if model not in get_allowed_openai_models():
+    if model in allowed:
+        return model
+    if get_configured_openai_models() is not None:
         raise RuntimeError(
             "OPENAI_MODEL must be included in OPENAI_ALLOWED_MODELS."
         )
+    for model in FALLBACK_OPENAI_MODELS:
+        if model in allowed:
+            return model
+    return allowed[0] if allowed else ""
+
+
+def get_model_label(model: str) -> str:
+    if model in OPENAI_MODEL_LABELS:
+        return OPENAI_MODEL_LABELS[model]
+    if model.startswith("gpt-"):
+        return f"GPT-{model[4:].replace('-', ' ').title()}"
     return model
 
 
 def get_openai_model_catalog() -> dict:
-    default_model = get_default_openai_model()
+    allowed = get_allowed_openai_models()
     return {
-        "defaultModel": default_model,
+        "defaultModel": get_default_openai_model(allowed),
         "models": [
             {
                 "id": model,
-                "label": OPENAI_MODEL_LABELS.get(model, model),
+                "label": get_model_label(model),
                 **OPENAI_MODEL_GUIDANCE.get(model, DEFAULT_MODEL_GUIDANCE),
             }
-            for model in get_allowed_openai_models()
+            for model in allowed
         ],
     }

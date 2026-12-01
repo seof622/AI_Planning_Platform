@@ -147,6 +147,32 @@ describe("planningStore", () => {
     );
   });
 
+  it("keeps the chosen model during refresh, including when it becomes unavailable", async () => {
+    usePlanningStore.setState({
+      models: [miniModel, lunaModel],
+      modelStatus: "ready",
+      selectedModel: lunaModel.id,
+    });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ defaultModel: miniModel.id, models: [miniModel, lunaModel] }))
+      .mockResolvedValueOnce(jsonResponse({ defaultModel: miniModel.id, models: [miniModel] }))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Model catalog unavailable." }, 503));
+
+    await usePlanningStore.getState().loadModels();
+    expect(usePlanningStore.getState().selectedModel).toBe(lunaModel.id);
+
+    await usePlanningStore.getState().loadModels();
+    expect(usePlanningStore.getState().models).toEqual([miniModel]);
+    expect(usePlanningStore.getState().selectedModel).toBe(lunaModel.id);
+
+    await usePlanningStore.getState().loadModels();
+    const state = usePlanningStore.getState();
+    expect(state.modelStatus).toBe("ready");
+    expect(state.models).toEqual([miniModel]);
+    expect(state.selectedModel).toBe(lunaModel.id);
+    expect(state.modelErrorMessage).toBe("Model catalog unavailable.");
+  });
+
   it("selects the first project and restores its latest result", async () => {
     usePlanningStore.setState({
       models: [lunaModel],

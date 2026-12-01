@@ -6,12 +6,13 @@ import type {
 } from "@ai-planning-platform/shared";
 import type { BriefSaveStatus, PlanningBriefDraft } from "../store/planningStore";
 import { WorkspaceIcon } from "./WorkspaceIcon";
+import { PlanningModelSelect } from "./PlanningModelSelect";
 import { criterionLabels, getReviewBlocker, planTypeLabels } from "../lib/planningInput";
 
 const modelLevelLabels = {
-  cost: { high: "높음", low: "낮음", medium: "보통" },
-  quality: { high: "높음", highest: "최고", standard: "표준" },
-  speed: { balanced: "균형", deliberate: "신중", fast: "빠름" },
+  cost: { high: "높음", low: "낮음", medium: "보통", unknown: "미평가" },
+  quality: { high: "높음", highest: "최고", standard: "표준", unknown: "미평가" },
+  speed: { balanced: "균형", deliberate: "신중", fast: "빠름", unknown: "미평가" },
 } as const;
 
 interface RequirementPanelProps {
@@ -380,33 +381,21 @@ export function RequirementPanel({
             </div> : null}
           <div className="form-field">
             <label className="form-field__label" htmlFor="planning-model">AI 모델</label>
-            <select
+            <PlanningModelSelect
               id="planning-model"
-              aria-label="AI 모델"
-              disabled={isLoading || modelStatus !== "ready" || models.length === 0}
-              value={selectedModel}
-              onChange={(event) => setSelectedModel(event.target.value)}
-            >
-              {models.length === 0 ? (
-                <option value="">
-                  {modelStatus === "loading"
-                    ? "모델 목록을 불러오는 중"
-                    : "사용 가능한 모델 없음"}
-                </option>
-              ) : null}
-              {models.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.label}
-                  {model.id === recommendation?.model ? " · 추천" : ""}
-                </option>
-              ))}
-            </select>
+              models={models}
+              selectedModel={selectedModel}
+              recommendedModel={recommendation?.model}
+              disabled={isLoading || modelStatus !== "ready"}
+              loading={modelStatus === "loading"}
+              onChange={setSelectedModel}
+            />
             {modelErrorMessage ? (
               <span className="form-field__error" role="alert">
                 {modelErrorMessage}
               </span>
             ) : null}
-            {modelStatus === "error" && onRetryModels ? <button className="button" type="button" disabled={isLoading}
+            {modelErrorMessage && onRetryModels ? <button className="button" type="button" disabled={isLoading}
               onClick={() => void onRetryModels()}><WorkspaceIcon name="refresh" />모델 다시 불러오기</button> : null}
             <details className="model-details">
               <summary>모델 안내</summary>

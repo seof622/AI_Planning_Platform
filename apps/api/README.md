@@ -57,16 +57,26 @@ Set these environment variables before calling it:
 ```text
 OPENAI_API_KEY=your-api-key
 OPENAI_MODEL=gpt-5-mini
-OPENAI_ALLOWED_MODELS=gpt-5-mini,gpt-5.6-luna,gpt-5.6-terra,gpt-5.6-sol
+OPENAI_ALLOWED_MODELS=
 OPENAI_TIMEOUT_SECONDS=180
 PLANNING_PROMPT_VERSION=planning-prompt-v2
-PLANNING_REVIEW_MODEL=gpt-5-mini
+PLANNING_REVIEW_MODEL=
 PLANNING_REVIEW_TIMEOUT_SECONDS=90
 ```
 
-`GET /planning/models` returns the configured model catalog for the Web UI.
-`OPENAI_MODEL` and `PLANNING_REVIEW_MODEL` must be included in
-`OPENAI_ALLOWED_MODELS`. The review model defaults to `OPENAI_MODEL`.
+`GET /planning/models` returns the model catalog for the Web UI. With
+`OPENAI_ALLOWED_MODELS` empty, the API fetches the models available to its OpenAI
+key and keeps stable, general-purpose GPT aliases. The API refreshes its cache
+on access after 15 minutes, and the open workspace checks every 5 minutes. On
+upstream errors the API serves the last successful list, or the built-in
+fallback list if it has never fetched one. Discovered models without a local
+evaluation profile can be selected and display unmeasured guidance.
+
+Set `OPENAI_ALLOWED_MODELS` to a comma-separated list to pin the catalog.
+`OPENAI_MODEL` is the preferred default and must be present in a pinned list.
+In automatic mode the default falls back to an available model if the preferred
+one is absent. `PLANNING_REVIEW_MODEL` defaults to the effective generation model
+when unset. An explicit review model must be available in the catalog.
 
 ## Test
 
