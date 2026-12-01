@@ -1,4 +1,5 @@
 from functools import lru_cache
+from time import perf_counter
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -10,6 +11,7 @@ from planning_ai import (
     PlanningWorkflow,
     OpenAIPlanningProvider,
 )
+from planning_ai.telemetry import capture_usage
 
 from sqlalchemy.orm import Session
 
@@ -37,6 +39,7 @@ from .repository import (
     serialize_project_planning_brief,
     serialize_project,
 )
+from .review_repository import estimate_cost
 from .schemas import (
     PlanningResultEditRequest,
     PlanningResultRestoreRequest,
@@ -75,9 +78,9 @@ def get_planning_workflow(model: str) -> PlanningWorkflow:
     return PlanningWorkflow(provider=OpenAIPlanningProvider(model=model))
 
 
-def generate_result(request: PlanningRequest) -> dict:
+def generate_result(request: PlanningRequest, *, model_override: str | None = None) -> dict:
     requested_model = request.options.model if request.options else None
-    model = requested_model or get_default_openai_model()
+    model = model_override if model_override is not None else requested_model or get_default_openai_model()
     if model not in get_allowed_openai_models():
         raise HTTPException(
             status_code=422,
@@ -110,12 +113,30 @@ def planning_mock(request: PlanningRequest) -> dict:
 
 
 @app.post("/planning/generate")
-def planning_generate(request: PlanningRequest) -> dict:
+def planning_generate(request: PlanningRequest, model: str | None = None) -> dict:
     if not request.requirement.strip():
         raise HTTPException(status_code=422, detail="Requirement must not be empty.")
+    requested_model = request.options.model if request.options else None
+    if model is not None and requested_model is not None:
+        raise HTTPException(status_code=422, detail="Specify the planning model in either the query or the request body.")
 
-    result = generate_result(request)
-    result.setdefault("metadata", {})["executionOrigin"] = "evaluation-direct"
+    started = perf_counter()
+    with capture_usage() as telemetry:
+        result = generate_result(request, model_override=model)
+    elapsed_ms = round((perf_counter() - started) * 1000)
+    metadata = result.setdefault("metadata", {})
+    usage = telemetry.get("usage")
+    estimated_cost, rate_version = estimate_cost(model or requested_model or get_default_openai_model(), usage)
+    metadata["executionOrigin"] = "evaluation-direct"
+    metadata["evaluationTelemetry"] = {
+        "elapsedMs": elapsed_ms,
+        "resolvedModel": telemetry.get("resolvedModel"),
+        "usage": usage,
+        "estimatedCost": estimated_cost,
+        "rateVersion": rate_version,
+    }
+    if model is not None:
+        metadata["evaluationTelemetry"]["modelSelection"] = "query"
     return result
 
 

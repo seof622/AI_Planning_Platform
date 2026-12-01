@@ -71,3 +71,31 @@ cycles, distinct node responsibilities, contiguous and dependency-safe roadmap
 ordering, node coverage, executable step descriptions, required terms, and
 forbidden terms. These checks are regression signals, not a complete measure of
 subjective plan quality. Human review should accompany baseline changes.
+
+## Compare models on the same cases
+
+Use `--models` with at least two allowed model IDs. Repeat `--case` to select a
+subset of the dataset. This example covers a daily routine, a learning plan,
+and a project with multiple requirements.
+
+```powershell
+npm run evaluate:planning -- --models gpt-5-mini,gpt-5.6-luna,gpt-5.6-terra,gpt-5.6-sol --case daily-morning-routine --case learning-english-office-worker --case project-shopping-mvp --max-attempts 1 --output-dir tests/evaluation/reports/model-comparison
+```
+
+Add `--dry-run` to check the dataset and see the generation count before spending
+provider credits. Reuse the same arguments with `--resume` to continue from the
+per-model checkpoints. The comparison checks that the case content, prompt and
+workflow versions match. Each case sends the same planning request to every
+model, including any assumptions defined in `request.confirmedReview`. The
+evaluation API routes by query parameter so the model ID stays outside the prompt.
+
+`model-comparison.md` summarizes automated quality scores, API execution time,
+provider token usage, and estimated USD cost. `model-comparison.json` includes
+the individual checks, resolved model versions, and full generated plans for
+manual review. Cost is unknown when usage or the corresponding versioned
+`PLANNING_MODEL_RATES_JSON` rate is unavailable. Scores come from the automated
+checks above. User ratings and acceptance of a recommendation are separate measures.
+
+The [2026-12-01 comparison](../../docs/reports/planning-model-comparison-2026-12-01.md)
+includes estimates calculated from recorded usage and public rates, a content
+review of the generated plans, and the recommendation policy comparison.

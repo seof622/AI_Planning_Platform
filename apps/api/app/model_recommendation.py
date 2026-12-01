@@ -2,7 +2,7 @@
 
 from .config import get_openai_model_catalog
 
-POLICY_VERSION = "planning-model-policy-v1"
+POLICY_VERSION = "planning-model-policy-v2"
 
 
 def recommend_model(snapshot: dict, feedback: dict) -> dict:
@@ -20,13 +20,13 @@ def recommend_model(snapshot: dict, feedback: dict) -> dict:
     quality = {"standard": 0, "high": 1, "highest": 2}
     cost = {"low": 0, "medium": 1, "high": 2}
     speed = {"fast": 0, "balanced": 1, "deliberate": 2}
+    target = {"efficient": 0, "balanced": 1, "quality": 2}[profile]
 
     def rank(model):
         q, c, s = quality[model["quality"]], cost[model["cost"]], speed[model["speed"]]
-        target = 2 if profile == "quality" else 1 if profile == "balanced" else 0
-        # With demanding tasks, retain the capability target even when cost/speed matters.
-        return (abs(target - q), c if preference != "speed" else s,
-                s if preference != "speed" else c, model["id"])
+        tradeoffs = (s, c) if preference == "speed" else (c, s)
+        # Models meeting the capability target compete on the user's priorities.
+        return (max(target - q, 0), *tradeoffs, abs(target - q), model["id"])
 
     selected = min(models, key=rank)
     reasons = [scores[axis]["reason"] for axis in ("expertise", "reasoning", "scope")

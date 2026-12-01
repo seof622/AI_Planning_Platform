@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   EVALUATION_SCHEMA_VERSION,
   EvaluationApiError,
+  buildModelComparison,
   comparisonFor,
   createCheckpoint,
   evaluateResult,
@@ -109,7 +110,7 @@ test("duplicate labels, order gaps, reversed dependencies, and missing coverage 
   assert.equal(check(evaluated, "executableRoadmapSteps").passed, false);
 });
 
-test("case validation rejects duplicate ids and invalid roadmap terms", () => {
+test("case validation rejects duplicate ids, invalid roadmap terms and invalid assumptions", () => {
   assert.throws(
     () => validateCases([testCase, structuredClone(testCase)]),
     /Duplicate evaluation case id/,
@@ -117,6 +118,10 @@ test("case validation rejects duplicate ids and invalid roadmap terms", () => {
   const invalid = structuredClone(testCase);
   invalid.expectations.requiredRoadmapTerms = "완료";
   assert.throws(() => validateCases([invalid]), /Invalid expectations/);
+  assert.throws(() => validateCases([{
+    ...testCase,
+    request: { ...testCase.request, confirmedReview: { assumptions: [" "] } },
+  }]), /Invalid confirmed assumptions/);
 });
 
 test("baseline schema is enforced and comparison marks score changes", () => {
@@ -224,4 +229,50 @@ test("checkpoint validation protects dataset and model compatibility", () => {
       }),
     /cases do not match/,
   );
+  assert.throws(
+    () => validateCheckpoint(checkpoint, {
+      cases: [{ ...testCase, request: { requirement: "Changed input" } }],
+      model: "gpt-5-mini",
+    }),
+    /case content does not match/,
+  );
+});
+
+test("model comparison aggregates shared cases and keeps missing metrics unknown", () => {
+  const cases = [testCase, { ...testCase, id: "second" }];
+  const { caseDigest } = createCheckpoint({ cases });
+  const reportFor = (model, telemetry) => ({
+    model,
+    caseCount: cases.length,
+    caseDigest,
+    passedCount: 2,
+    averageScore: 1,
+    results: cases.map((item, index) => ({
+      ...evaluateResult(item, validResult()),
+      metadata: {
+        model, promptVersion: "v2", workflowVersion: "v1",
+        evaluationTelemetry: { modelSelection: "query", ...telemetry[index] },
+      },
+    })),
+  });
+  const reports = [
+    reportFor("first", [
+      { elapsedMs: 700, usage: { total_tokens: 300 }, estimatedCost: 0.001, rateVersion: "rates-v1" },
+      { elapsedMs: 1300, usage: { total_tokens: 700 }, estimatedCost: 0.003, rateVersion: "rates-v1" },
+    ]),
+    reportFor("second", [{ elapsedMs: 500, usage: { total_tokens: 100 } }, { elapsedMs: 900 }]),
+  ];
+
+  const comparison = buildModelComparison(reports);
+  assert.equal(comparison.promptVersion, "v2");
+  assert.deepEqual(comparison.models.map(({ results, ...summary }) => summary), [
+    { model: "first", averageScore: 1, passedCount: 2, averageElapsedMs: 1000,
+      averageTotalTokens: 500, estimatedTotalCost: 0.004, rateVersion: "rates-v1" },
+    { model: "second", averageScore: 1, passedCount: 2, averageElapsedMs: 700,
+      averageTotalTokens: null, estimatedTotalCost: null, rateVersion: null },
+  ]);
+  assert.equal(comparison.models[0].results.length, cases.length);
+  assert.throws(() => buildModelComparison([reports[0], { ...reports[1], caseDigest: "other-input" }]), /same case content/);
+  reports[1].results[0].metadata.promptVersion = "v3";
+  assert.throws(() => buildModelComparison(reports), /one known prompt and workflow version/);
 });

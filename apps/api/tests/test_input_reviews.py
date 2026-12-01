@@ -217,6 +217,26 @@ def test_semantic_scores_and_user_preferences_are_separate():
     assert recommend_model(snapshot, feedback)["uncertainty"]
 
 
+@pytest.mark.parametrize(("difficulty", "preference", "expected_model"), [
+    (1, "balanced", "gpt-5.6-luna"),
+    (1, "cost", "gpt-5.6-luna"),
+    (2, "balanced", "gpt-5.6-luna"),
+    (2, "speed", "gpt-5.6-terra"),
+    (3, "speed", "gpt-5.6-sol"),
+    (1, "quality", "gpt-5.6-sol"),
+])
+def test_model_policy_ranks_by_preference_after_meeting_capability(difficulty, preference, expected_model):
+    feedback = example_feedback()
+    for axis in ("expertise", "reasoning", "scope"):
+        feedback["assessment"][axis]["value"] = difficulty
+    snapshot = {"preference": preference, "brief": {"context": [], "actionItems": []}}
+
+    recommendation = recommend_model(snapshot, feedback)
+
+    assert recommendation["model"] == expected_model
+    assert recommendation["policyVersion"] == "planning-model-policy-v2"
+
+
 @pytest.fixture
 def representative_review_provider(api, monkeypatch):
     # Supply a rubric response while exercising the actual API and recommendation policy.

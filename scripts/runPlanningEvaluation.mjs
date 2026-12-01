@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -14,10 +15,12 @@ function parseArguments(argv) {
   const options = {
     baseUrl: "http://localhost:8000",
     baselinePath: undefined,
+    caseIds: [],
     casesPath: DEFAULT_CASES,
     dryRun: false,
     maxAttempts: 2,
     model: undefined,
+    models: undefined,
     outputDir: DEFAULT_REPORT_DIR,
     resume: false,
   };
@@ -32,8 +35,12 @@ function parseArguments(argv) {
       options.baseUrl = argv[++index];
     } else if (argument === "--cases") {
       options.casesPath = path.resolve(argv[++index]);
+    } else if (argument === "--case") {
+      options.caseIds.push(argv[++index]);
     } else if (argument === "--model") {
       options.model = argv[++index];
+    } else if (argument === "--models") {
+      options.models = (argv[++index] ?? "").split(",").map((model) => model.trim());
     } else if (argument === "--max-attempts") {
       options.maxAttempts = Number.parseInt(argv[++index], 10);
     } else if (argument === "--output-dir") {
@@ -46,6 +53,12 @@ function parseArguments(argv) {
   }
   if (!Number.isInteger(options.maxAttempts) || options.maxAttempts < 1) {
     throw new Error("--max-attempts must be a positive integer.");
+  }
+  if (options.models && (
+    options.model || options.baselinePath || options.models.length < 2 ||
+    options.models.some((model) => !model) || new Set(options.models).size !== options.models.length
+  )) {
+    throw new Error("--models requires at least two distinct model IDs and cannot be used with --model or --baseline.");
   }
   return options;
 }
@@ -63,6 +76,13 @@ export function validateCases(cases) {
       throw new Error(`Duplicate evaluation case id: ${item.id}`);
     }
     ids.add(item.id);
+    const confirmedReview = item.request.confirmedReview;
+    if (confirmedReview !== undefined && (
+      !Array.isArray(confirmedReview?.assumptions) ||
+      confirmedReview.assumptions.some((assumption) => typeof assumption !== "string" || !assumption.trim())
+    )) {
+      throw new Error(`Invalid confirmed assumptions for case: ${item.id}`);
+    }
     const expectations = item.expectations;
     if (
       !expectations ||
@@ -320,10 +340,14 @@ export async function withRetry(
 
 async function generateResult(testCase, options) {
   const request = structuredClone(testCase.request);
-  if (options.model) {
+  const url = new URL(`${options.baseUrl.replace(/\/$/, "")}/planning/generate`);
+  if (options.models) {
+    if (request.options) delete request.options.model;
+    url.searchParams.set("model", options.model);
+  } else if (options.model) {
     request.options = { ...(request.options ?? {}), model: options.model };
   }
-  const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}/planning/generate`, {
+  const response = await fetch(url, {
     body: JSON.stringify(request),
     headers: { "Content-Type": "application/json" },
     method: "POST",
@@ -332,12 +356,22 @@ async function generateResult(testCase, options) {
     const body = await response.text();
     throw new EvaluationApiError(response.status, body);
   }
-  return response.json();
+  const result = await response.json();
+  if (options.models && (result.metadata?.evaluationTelemetry?.modelSelection !== "query" ||
+    result.metadata.model !== options.model)) {
+    throw new Error(`The evaluation API did not confirm independent routing for model ${options.model}.`);
+  }
+  return result;
+}
+
+function digestCases(cases) {
+  return createHash("sha256").update(JSON.stringify(cases)).digest("hex");
 }
 
 export function createCheckpoint({ cases, model, results = [], startedAt }) {
   return {
     caseIds: cases.map((item) => item.id),
+    caseDigest: digestCases(cases),
     evaluationSchemaVersion: EVALUATION_SCHEMA_VERSION,
     model: model ?? null,
     results,
@@ -345,7 +379,7 @@ export function createCheckpoint({ cases, model, results = [], startedAt }) {
   };
 }
 
-export function validateCheckpoint(checkpoint, { cases, model }) {
+export function validateCheckpoint(checkpoint, { cases, model, requireCaseDigest = false }) {
   if (
     !checkpoint ||
     checkpoint.evaluationSchemaVersion !== EVALUATION_SCHEMA_VERSION ||
@@ -357,6 +391,9 @@ export function validateCheckpoint(checkpoint, { cases, model }) {
   const expectedCaseIds = cases.map((item) => item.id);
   if (JSON.stringify(checkpoint.caseIds) !== JSON.stringify(expectedCaseIds)) {
     throw new Error("Resume checkpoint cases do not match the current dataset.");
+  }
+  if ((checkpoint.caseDigest || requireCaseDigest) && checkpoint.caseDigest !== digestCases(cases)) {
+    throw new Error("Resume checkpoint case content does not match the current dataset.");
   }
   if ((checkpoint.model ?? null) !== (model ?? null)) {
     throw new Error("Resume checkpoint model does not match the requested model.");
@@ -422,15 +459,7 @@ function markdownReport(report) {
   return `${lines.join("\n")}\n`;
 }
 
-async function main() {
-  const options = parseArguments(process.argv.slice(2));
-  const cases = JSON.parse(await readFile(options.casesPath, "utf8"));
-  validateCases(cases);
-  if (options.dryRun) {
-    process.stdout.write(`Validated ${cases.length} evaluation cases.\n`);
-    return;
-  }
-
+async function runEvaluation(cases, options) {
   await mkdir(options.outputDir, { recursive: true });
   const checkpointPath = path.join(options.outputDir, "checkpoint.json");
   let checkpoint;
@@ -438,12 +467,14 @@ async function main() {
     try {
       checkpoint = JSON.parse(await readFile(checkpointPath, "utf8"));
     } catch (error) {
-      if (error?.code === "ENOENT") {
+      if (error?.code !== "ENOENT") throw error;
+      if (!options.models) {
         throw new Error(`Resume checkpoint not found: ${checkpointPath}`);
       }
-      throw error;
     }
-    validateCheckpoint(checkpoint, cases.length ? { cases, model: options.model } : {});
+  }
+  if (checkpoint) {
+    validateCheckpoint(checkpoint, { cases, model: options.model, requireCaseDigest: Boolean(options.models) });
   } else {
     checkpoint = createCheckpoint({ cases, model: options.model });
     await saveCheckpoint(checkpointPath, checkpoint);
@@ -470,6 +501,7 @@ async function main() {
       },
     );
     const evaluated = evaluateResult(testCase, generated);
+    if (options.models) evaluated.generatedPlan = generated;
     resultsByCase.set(testCase.id, evaluated);
     checkpoint.results = cases
       .filter((item) => resultsByCase.has(item.id))
@@ -485,8 +517,10 @@ async function main() {
       ).toFixed(3),
     ),
     caseCount: results.length,
+    caseDigest: checkpoint.caseDigest,
     evaluationSchemaVersion: EVALUATION_SCHEMA_VERSION,
     evaluatedAt,
+    model: options.model ?? null,
     passedCount: results.filter((item) => item.passed).length,
     results,
   };
@@ -506,9 +540,135 @@ async function main() {
   process.stdout.write(
     `Saved evaluation reports:\n${jsonPath}\n${markdownPath}\n`,
   );
-  if (report.passedCount !== report.caseCount) {
-    process.exitCode = 1;
+  return report;
+}
+
+function totalWhenKnown(values) {
+  return values.every(Number.isFinite) ? values.reduce((sum, value) => sum + value, 0) : null;
+}
+
+export function buildModelComparison(reports) {
+  const reference = reports[0];
+  const allResults = reports.flatMap((report) => report.results);
+  const promptVersions = new Set(allResults.map((item) => item.metadata?.promptVersion));
+  const workflowVersions = new Set(allResults.map((item) => item.metadata?.workflowVersion));
+  if (!reference.caseDigest || reports.some((report) => (
+    report.caseDigest !== reference.caseDigest || report.caseCount !== reference.caseCount ||
+    report.results.some((result, index) => result.caseId !== reference.results[index]?.caseId)
+  ))) {
+    throw new Error("Model comparison requires the same case content and order for every model.");
   }
+  const [promptVersion] = promptVersions;
+  const [workflowVersion] = workflowVersions;
+  if (promptVersions.size !== 1 || workflowVersions.size !== 1 || !promptVersion || !workflowVersion) {
+    throw new Error("Model comparison requires one known prompt and workflow version.");
+  }
+
+  return {
+    caseCount: reference.caseCount,
+    caseDigest: reference.caseDigest,
+    evaluationSchemaVersion: EVALUATION_SCHEMA_VERSION,
+    evaluatedAt: new Date().toISOString(),
+    promptVersion,
+    workflowVersion,
+    models: reports.map((report) => {
+      if (report.results.some((result) => result.metadata?.model !== report.model ||
+        result.metadata?.evaluationTelemetry?.modelSelection !== "query")) {
+        throw new Error(`Comparison is missing independent routing for model ${report.model}.`);
+      }
+      const telemetry = report.results.map((result) => result.metadata?.evaluationTelemetry);
+      const elapsedMs = totalWhenKnown(telemetry.map((item) => item?.elapsedMs));
+      const tokens = totalWhenKnown(telemetry.map((item) => item?.usage?.total_tokens));
+      const cost = totalWhenKnown(telemetry.map((item) => item?.estimatedCost));
+      const rateVersions = new Set(telemetry.map((item) => item?.rateVersion));
+      const rateVersion = rateVersions.size === 1 ? telemetry[0]?.rateVersion ?? null : null;
+      return {
+        model: report.model,
+        averageScore: report.averageScore,
+        passedCount: report.passedCount,
+        averageElapsedMs: elapsedMs === null ? null : Math.round(elapsedMs / report.caseCount),
+        averageTotalTokens: tokens === null ? null : Math.round(tokens / report.caseCount),
+        estimatedTotalCost: cost === null || rateVersion === null ? null : Number(cost.toFixed(8)),
+        rateVersion,
+        results: report.results,
+      };
+    }),
+  };
+}
+
+function modelComparisonMarkdown(report) {
+  const value = (number) => number ?? "Unknown";
+  const lines = [
+    "# Planning Model Comparison",
+    "",
+    `${report.caseCount} cases with prompt \`${report.promptVersion}\` and workflow \`${report.workflowVersion}\`.`,
+    "",
+    "| Model | Passed | Average quality score | Mean API execution (ms) | Mean total tokens | Estimated run cost (USD) | Rates |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+  ];
+  for (const model of report.models) {
+    lines.push(markdownRow([
+      model.model, `${model.passedCount}/${report.caseCount}`, model.averageScore,
+      model.averageElapsedMs, model.averageTotalTokens, model.estimatedTotalCost, model.rateVersion,
+    ].map(value)));
+  }
+  lines.push(
+    "",
+    "| Case | Model | Quality score | API execution (ms) | Input tokens | Output tokens | Total tokens | Estimated cost (USD) |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+  );
+  for (const model of report.models) {
+    for (const result of model.results) {
+      const telemetry = result.metadata?.evaluationTelemetry;
+      lines.push(markdownRow([
+        result.caseId, model.model, result.score, telemetry?.elapsedMs, telemetry?.usage?.input_tokens,
+        telemetry?.usage?.output_tokens, telemetry?.usage?.total_tokens, telemetry?.estimatedCost,
+      ].map(value)));
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function markdownRow(values) {
+  const cells = values.map((value) => String(value).replaceAll("|", "\\|").replaceAll(/[\r\n]+/g, " "));
+  return `| ${cells.join(" | ")} |`;
+}
+
+async function main() {
+  const options = parseArguments(process.argv.slice(2));
+  let cases = JSON.parse(await readFile(options.casesPath, "utf8"));
+  validateCases(cases);
+  if (options.caseIds.length) {
+    for (const id of options.caseIds) {
+      if (!cases.some((item) => item.id === id)) throw new Error(`Unknown evaluation case: ${id}`);
+    }
+    cases = cases.filter((item) => options.caseIds.includes(item.id));
+  }
+  if (options.dryRun) {
+    const generationCount = options.models ? ` ${options.models.length * cases.length} generations planned.` : "";
+    process.stdout.write(`Validated ${cases.length} evaluation cases.${generationCount}\n`);
+    return;
+  }
+
+  if (!options.models) {
+    const report = await runEvaluation(cases, options);
+    if (report.passedCount !== report.caseCount) process.exitCode = 1;
+    return;
+  }
+
+  const reports = [];
+  for (const [index, model] of options.models.entries()) {
+    process.stdout.write(`Evaluating model ${model}...\n`);
+    const outputDir = path.join(options.outputDir, `model-${index + 1}`);
+    reports.push(await runEvaluation(cases, { ...options, model, outputDir }));
+  }
+  const comparison = buildModelComparison(reports);
+  const jsonPath = path.join(options.outputDir, "model-comparison.json");
+  const markdownPath = path.join(options.outputDir, "model-comparison.md");
+  await writeFile(jsonPath, `${JSON.stringify(comparison, null, 2)}\n`, "utf8");
+  await writeFile(markdownPath, modelComparisonMarkdown(comparison), "utf8");
+  process.stdout.write(`Saved model comparison reports:\n${jsonPath}\n${markdownPath}\n`);
+  if (reports.some((report) => report.passedCount !== report.caseCount)) process.exitCode = 1;
 }
 
 const isDirectExecution =
