@@ -99,3 +99,22 @@ checks above. User ratings and acceptance of a recommendation are separate measu
 The [2026-12-01 comparison](../../docs/reports/planning-model-comparison-2026-12-01.md)
 includes estimates calculated from recorded usage and public rates, a content
 review of the generated plans, and the recommendation policy comparison.
+
+## Refresh feedback from normal use
+
+The planning workflow records each final model choice. Users can optionally
+save a satisfaction rating after they have used the generated plan. To refresh
+the cumulative report from the local PostgreSQL database after the API image
+has been built with this script, run this from the repository root:
+
+```powershell
+docker compose exec -T api uv run --frozen python -m scripts.report_planning_feedback
+```
+
+The report counts acceptance at final confirmation and shows how many plans
+were generated and rated for each policy version and selected model. It uses
+the latest `user-quality-v1` rating per original generated result, so a rating
+update replaces that result's previous rating in the aggregate. Plans without a
+rating are left out of the mean. Projects created by the repository's review
+smoke, review integration, and editing E2E scripts are filtered by their title
+prefixes. The report reads existing records without an AI call.
